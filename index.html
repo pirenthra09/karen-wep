@@ -1,0 +1,132 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Karen</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 24px auto; padding: 0 16px; }
+    #face { width: 160px; height: 160px; display: block; margin-bottom: 12px; }
+    #face.listening { filter: drop-shadow(0 0 12px #38bdf8); }
+    #mouth { transform-origin: 100px 132px; transition: transform 0.08s; }
+    #face.talking #mouth { animation: talk 0.22s infinite alternate; }
+    .eye { transform-origin: center; animation: blink 4.5s infinite; }
+    @keyframes talk { from { transform: scaleY(0.4); } to { transform: scaleY(1.4); } }
+    @keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    pre { background: #f1f5f9; padding: 12px; border-radius: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <svg id="face" viewBox="0 0 200 200" aria-label="Karen">
+    <circle cx="100" cy="100" r="88" fill="#0f172a" />
+    <path d="M44 96 C44 42, 156 42, 156 96 L160 148 L40 148 Z" fill="#1e293b" />
+    <circle cx="100" cy="104" r="46" fill="#f1c7a6" />
+    <ellipse class="eye" cx="83" cy="98" rx="5" ry="6" fill="#0f172a" />
+    <ellipse class="eye" cx="117" cy="98" rx="5" ry="6" fill="#0f172a" />
+    <ellipse id="mouth" cx="100" cy="132" rx="11" ry="5" fill="#9f1239" />
+  </svg>
+
+  <div class="row">
+    <select id="lang">
+      <option value="ta-IN">தமிழ்</option>
+      <option value="en-US">English</option>
+    </select>
+    <button id="talk">Speak</button>
+    <button id="pick">Pick Folder</button>
+  </div>
+
+  <pre id="log">Ready. Click Speak.</pre>
+
+  <script>
+    const face = document.getElementById("face");
+    const log = document.getElementById("log");
+    const lang = document.getElementById("lang");
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    let folderHandle = null;
+    let voices = [];
+
+    function loadVoices() {
+      voices = speechSynthesis.getVoices();
+    }
+    loadVoices();
+    speechSynthesis.onvoiceschanged = loadVoices;
+
+    function pickGirlVoice(langCode) {
+      const prefix = langCode.slice(0, 2).toLowerCase();
+      const list = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
+      const hints = ["female", "woman", "pallavi", "shruti", "samantha", "zira", "aria", "jenny"];
+      return list.find((v) => hints.some((h) => v.name.toLowerCase().includes(h))) || list[0] || null;
+    }
+
+    function speakAsKaren(text) {
+      const langCode = /[\u0B80-\u0BFF]/.test(text) ? "ta-IN" : "en-US";
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = langCode;
+      const chosen = pickGirlVoice(langCode);
+      if (chosen) u.voice = chosen;
+      u.onstart = () => face.classList.add("talking");
+      u.onend = () => face.classList.remove("talking");
+      u.onerror = () => face.classList.remove("talking");
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    }
+
+    document.getElementById("pick").onclick = async () => {
+      folderHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      log.textContent += `\nFolder ready: ${folderHandle.name}`;
+    };
+
+    async function saveNote(text) {
+      if (!folderHandle) return "No folder picked";
+      if (!confirm("Save this note?")) return "Cancelled";
+      const file = await folderHandle.getFileHandle("notes.txt", { create: true });
+      const oldText = await (await file.getFile()).text();
+      const writable = await file.createWritable();
+      await writable.write(`${oldText}- ${text}\n`);
+      await writable.close();
+      return "Saved to notes.txt";
+    }
+
+    function localReply(text) {
+      const isTamil = lang.value === "ta-IN" || /[\u0B80-\u0BFF]/.test(text);
+      return isTamil
+        ? `நான் Karen. நீங்கள் சொன்னது: ${text}`
+        : `I am Karen. You said: ${text}`;
+    }
+
+    document.getElementById("talk").onclick = () => {
+      if (!SR) {
+        log.textContent += "\nSpeechRecognition unavailable here.";
+        return;
+      }
+      const rec = new SR();
+      rec.lang = lang.value;
+      face.classList.add("listening");
+
+      rec.onresult = async (e) => {
+        const text = e.results[0][0].transcript;
+        log.textContent += `\nYou: ${text}`;
+
+        if (/^(note|குறிப்பு)\s+/i.test(text)) {
+          const clean = text.replace(/^(note|குறிப்பு)\s+/i, "");
+          const status = await saveNote(clean);
+          log.textContent += `\nAction: ${status}`;
+        }
+
+        const reply = localReply(text);
+        log.textContent += `\nKaren: ${reply}`;
+        speakAsKaren(reply);
+      };
+
+      rec.onend = () => face.classList.remove("listening");
+      rec.onerror = (e) => {
+        face.classList.remove("listening");
+        log.textContent += `\nMic error: ${e.error}`;
+      };
+      rec.start();
+    };
+  </script>
+</body>
+</html>
